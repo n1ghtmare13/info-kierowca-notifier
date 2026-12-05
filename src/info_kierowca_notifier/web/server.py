@@ -246,7 +246,7 @@ async function poll() {
     detail.textContent = data.message ? ui(data.message) : ui("Unexpected response — check manually");
   } else if (data.outcome === "no_slot") {
     body.className = "none";
-    headline.textContent = ui("No slots in the next 31 days");
+    headline.textContent = ui("No available slots found");
     subline.textContent = "";
     detail.textContent = "";
   } else {
@@ -280,7 +280,7 @@ async function poll() {
     // History entries written before the schema narrowed carry the full
     // "hits" list instead of a precomputed "fastest" — read either.
     const f = entry.fastest || fastestOf(entry.hits);
-    const text = f ? `${fmtShort(f.datetime)} · ${f.word} (${f.places})` : ui("no slots in the next 31 days");
+    const text = f ? `${fmtShort(f.datetime)} · ${f.word} (${f.places})` : ui("no available slots found");
     div.innerHTML = `<span class="ts">${fmtDateTime(entry.seen_at)}</span>${text}`;
     history.appendChild(div);
   });

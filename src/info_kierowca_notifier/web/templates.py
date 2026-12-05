@@ -753,7 +753,7 @@ WIZARD_PAGE = """<!doctype html>
         <input type="hidden" id="search_start_date">
         <div class="calendar" id="search-start-calendar"></div>
       </div>
-      <div class="hint">Ignore slots before this date. Leave blank to search from today; the site searches at most 31 days ahead.</div>
+      <div class="hint">Choose a search start date from 2 days to 6 months ahead. Leave blank to search from 2 days ahead.</div>
 
       <div class="freq-head" style="margin-top:1rem;">
         <label for="time_from_slider">Preferred time of day</label>
@@ -814,8 +814,8 @@ WIZARD_PAGE = """<!doctype html>
       <!-- Steps must stay within notifier.MIN_POLL_INTERVAL_SECONDS/MAX_POLL_INTERVAL_SECONDS
            (see POLL_INTERVAL_STEPS below) - poll_interval_seconds is the hidden field actually
            submitted; the range input is just an index into that array. -->
-      <input type="range" id="poll_interval_slider" min="0" max="18" step="1" value="6">
-      <input type="hidden" id="poll_interval_seconds" value="60">
+      <input type="range" id="poll_interval_slider" min="0" step="1">
+      <input type="hidden" id="poll_interval_seconds" value="__DEFAULT_POLL_INTERVAL__">
       <div class="hint" style="margin-top:-0.35rem;">Checks land a little later than this at random each time (up to +15%), so requests don't all hit the site on one exact, predictable cadence. Faster than a minute means noticeably more requests against a site with no documented rate limits.</div>
 
       <div class="divider"></div>
@@ -1152,6 +1152,7 @@ const POLL_INTERVAL_STEPS = [15, 20, 25, 30, 40, 50, 60, 75, 90, 120, 150, 180, 
 const pollSlider = document.getElementById('poll_interval_slider');
 pollSlider.max = POLL_INTERVAL_STEPS.length - 1;
 const pollIntervalHidden = document.getElementById('poll_interval_seconds');
+const defaultPollInterval = Number(pollIntervalHidden.value);
 const pollIntervalLabel = document.getElementById('poll-interval-label');
 
 function fmtInterval(seconds) {
@@ -1182,7 +1183,7 @@ function setPollIntervalSeconds(seconds) {
 }
 
 pollSlider.addEventListener('input', updatePollIntervalDisplay);
-updatePollIntervalDisplay();
+setPollIntervalSeconds(defaultPollInterval);
 
 // ---- preferred time-of-day dual-handle slider ----
 // Two overlapping native range inputs (0-24, hour granularity) rather than a
@@ -1471,22 +1472,23 @@ dpInput.addEventListener('click', () => { calendar.classList.contains('open') ? 
 dpInput.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCalendar(); });
 document.addEventListener('click', (e) => { if (!document.getElementById('datepick').contains(e.target)) closeCalendar(); });
 
-// Independent optional lower bound for eligible slots.  It deliberately uses
-// the same calendar language as the required booking date, while limiting
-// selection to the government site's known search horizon.
+// Optional lower bound for eligible slots, using the same limits as build_config().
 const sdpInput = document.getElementById('search_start_date_display');
 const sdpValue = document.getElementById('search_start_date');
 const sdpCalendar = document.getElementById('search-start-calendar');
 const clearSearchStartDate = document.getElementById('clear-search-start-date');
-const searchHorizonDate = new Date(todayDate);
-searchHorizonDate.setDate(searchHorizonDate.getDate() + 31);
-let sdpView = new Date(todayDate.getFullYear(), todayDate.getMonth(), 1);
+const earliestSearchStartDate = new Date(todayDate);
+earliestSearchStartDate.setDate(earliestSearchStartDate.getDate() + __SEARCH_START_MIN_DAYS__);
+const searchStartLimit = new Date(todayDate.getFullYear(), todayDate.getMonth() + __SEARCH_START_MAX_MONTHS__, 1);
+const lastDayOfLimitMonth = new Date(searchStartLimit.getFullYear(), searchStartLimit.getMonth() + 1, 0).getDate();
+searchStartLimit.setDate(Math.min(todayDate.getDate(), lastDayOfLimitMonth));
+let sdpView = new Date(earliestSearchStartDate.getFullYear(), earliestSearchStartDate.getMonth(), 1);
 let selectedSearchStartDate = null;
 function latestSearchStartDate() {
   if (!selectedDate) return null;
   const dayBeforeBooking = new Date(selectedDate);
   dayBeforeBooking.setDate(dayBeforeBooking.getDate() - 1);
-  return dayBeforeBooking < searchHorizonDate ? dayBeforeBooking : searchHorizonDate;
+  return dayBeforeBooking < searchStartLimit ? dayBeforeBooking : searchStartLimit;
 }
 function clearSearchStart() {
   selectedSearchStartDate = null;
@@ -1497,7 +1499,7 @@ function clearSearchStart() {
 }
 function updateSearchStartBound() {
   const latest = latestSearchStartDate();
-  sdpInput.disabled = !latest || latest < todayDate;
+  sdpInput.disabled = !latest || latest < earliestSearchStartDate;
   if (selectedSearchStartDate && (!latest || selectedSearchStartDate > latest)) clearSearchStart();
 }
 function renderSearchStartCalendar() {
@@ -1519,10 +1521,10 @@ function renderSearchStartCalendar() {
   for (let d = 1; d <= daysInMonth; d++) {
     const date = new Date(sdpView.getFullYear(), sdpView.getMonth(), d);
     const cell = document.createElement('div'); cell.className = 'cal-day'; cell.textContent = d;
-    if (!latest || date < todayDate || date > latest) cell.classList.add('disabled');
+    if (!latest || date < earliestSearchStartDate || date > latest) cell.classList.add('disabled');
     if (sameDay(date, todayDate)) cell.classList.add('today');
     if (sameDay(date, selectedSearchStartDate)) cell.classList.add('selected');
-    if (latest && date >= todayDate && date <= latest) cell.addEventListener('click', (e) => {
+    if (latest && date >= earliestSearchStartDate && date <= latest) cell.addEventListener('click', (e) => {
       e.stopPropagation(); selectedSearchStartDate = date; sdpValue.value = isoOf(date); sdpInput.value = fmtDate(date);
       clearSearchStartDate.classList.add('visible'); closeSearchStartCalendar();
     });
@@ -1593,7 +1595,7 @@ if (EXISTING_CONFIG) {
     const parts = EXISTING_CONFIG.search_start_date.split('-').map(Number);
     if (parts.length === 3 && parts.every((n) => !Number.isNaN(n))) {
       const configuredDate = new Date(parts[0], parts[1] - 1, parts[2]);
-      if (configuredDate >= todayDate && configuredDate <= searchHorizonDate) {
+      if (configuredDate >= earliestSearchStartDate && configuredDate <= searchStartLimit) {
         selectedSearchStartDate = configuredDate;
         sdpValue.value = EXISTING_CONFIG.search_start_date;
         sdpInput.value = fmtDate(configuredDate);
@@ -1604,7 +1606,7 @@ if (EXISTING_CONFIG) {
 
   updateSearchStartBound();
 
-  setPollIntervalSeconds(EXISTING_CONFIG.poll_interval_seconds || 60);
+  setPollIntervalSeconds(EXISTING_CONFIG.poll_interval_seconds ?? defaultPollInterval);
   setTimeWindow(EXISTING_CONFIG.earliest_slot_hour, EXISTING_CONFIG.latest_slot_hour);
   setSwitch(phoneAlertsSwitch, EXISTING_CONFIG.phone_alerts !== false);
   setSwitch(phoneAlertsReloginSwitch, EXISTING_CONFIG.phone_alerts_relogin !== false);

@@ -12,7 +12,7 @@ trust uses `truststore` (Python 3.10+) and `certifi`; source runs install these 
 ```bash
 uv run python -m info_kierowca_notifier                 # zero-setup entry point: loop thread + wizard/dashboard + auto-opens browser
 uv run python -m info_kierowca_notifier.notifier --loop     # poller standalone, long-running (systemd oneshot omits --loop)
-uv run python -m info_kierowca_notifier.notifier --interval 60   # fallback interval, only until config.json has poll_interval_seconds
+uv run python -m info_kierowca_notifier.notifier --interval 240  # fallback interval, only until config.json has poll_interval_seconds
 uv run pyinstaller pyinstaller.spec  # build the single-file, no-console release binary
 ```
 
@@ -443,9 +443,9 @@ automation. Regenerate the static snapshots with `tools/fetch_word_centers.py` /
     (word/exam_type/datetime/places — the same object the push notification is built from),
     `try_select_target_slot()` expands the date group matching that datetime in the "Najbliższe
     dostępne terminy" list and clicks the radio button matching its exam type + time
-    (`select_slot_js()`/`EXAM_TYPE_LABELS_PL`). Deliberately does not drive the "Data rozpoczęcia"
-    date field — every hit notifier.py finds is already within the ~31-day window that list shows
-    without it (confirmed live 2026-07-20). It then also clicks `SUMMARY_BUTTON_TEXT` ("Przejdź do
+    (`select_slot_js()`/`EXAM_TYPE_LABELS_PL`). If the portal's initial list omits the target
+    date, the user can adjust "Data rozpoczęcia" manually. After a successful selection it
+    clicks `SUMMARY_BUTTON_TEXT` ("Przejdź do
     podsumowania") via `wait_and_click_enabled()` once the selection has enabled it —
     `click_enabled_button_js()` checks `disabled`/`aria-disabled` itself rather than reusing
     `click_text_js()`, since a plain `.click()` on a still-disabled button is a silent no-op in
@@ -855,7 +855,7 @@ curl -s http://127.0.0.1:8787/status.json
 ### Known gotcha: timer looks "active" but never fires
 
 `info-kierowca-notifier.timer` combines `OnActiveSec=10s` + `OnBootSec=1min` +
-`OnUnitActiveSec=1min`. `OnActiveSec=10s` was added to fix a real incident: starting the timer well
+`OnUnitActiveSec=4min`. `OnActiveSec=10s` was added to fix a real incident: starting the timer well
 after boot left `OnBootSec` already-elapsed (skipped) and `OnUnitActiveSec` without a reference
 point (service had never run), so `systemctl --user start` reported `active` while `Trigger` stayed
 `n/a` forever — it silently never fired. Don't remove `OnActiveSec`. After any `start`/`restart`,

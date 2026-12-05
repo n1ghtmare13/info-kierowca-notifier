@@ -3,7 +3,7 @@ import json
 import logging
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -29,21 +29,39 @@ def payload(**overrides):
 
 
 class SearchStartDateTests(unittest.TestCase):
-    def test_missing_and_invalid_values_preserve_today(self):
+    def test_missing_and_invalid_values_start_two_days_ahead(self):
         today = date(2026, 8, 9)
-        self.assertEqual(notifier.search_start_date(None, today=today), today)
-        self.assertEqual(notifier.search_start_date("not-a-date", today=today), today)
+        expected = date(2026, 8, 11)
+        self.assertEqual(notifier.search_start_date(None, today=today), expected)
+        self.assertEqual(notifier.search_start_date("not-a-date", today=today), expected)
 
-    def test_date_is_clamped_to_today_and_horizon(self):
+    def test_start_is_raised_to_minimum_without_an_upper_clamp(self):
         today = date(2026, 8, 9)
-        self.assertEqual(notifier.search_start_date("2026-08-01", today=today), today)
+        self.assertEqual(notifier.search_start_date("2026-08-01", today=today), date(2026, 8, 11))
         self.assertEqual(
-            notifier.search_start_date("2026-10-01", today=today), date(2026, 9, 9)
+            notifier.search_start_date("2027-03-01", today=today), date(2027, 3, 1)
         )
 
     def test_config_keeps_old_configs_compatible(self):
         config = app.build_config(payload())
         self.assertEqual(config["search_start_date"], "")
+        self.assertEqual(config["poll_interval_seconds"], 60)
+        without_interval = payload()
+        del without_interval["poll_interval_seconds"]
+        self.assertEqual(app.build_config(without_interval)["poll_interval_seconds"], 240)
+
+    def test_config_uses_two_days_and_six_calendar_months_as_bounds(self):
+        with patch.object(app, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2026, 8, 31)
+            settings = payload(current_slot_date="2027-03-15")
+            for value in ("2026-09-02", "2027-02-28"):
+                with self.subTest(value=value):
+                    config = app.build_config(dict(settings, search_start_date=value))
+                    self.assertEqual(config["search_start_date"], value)
+            with self.assertRaisesRegex(ValueError, "at least 2 days"):
+                app.build_config(dict(settings, search_start_date="2026-09-01"))
+            with self.assertRaisesRegex(ValueError, "within the next 6 months"):
+                app.build_config(dict(settings, search_start_date="2027-03-01"))
 
     def test_config_accepts_a_date_and_rejects_an_invalid_one(self):
         with patch("info_kierowca_notifier.app.datetime") as mocked_datetime:
@@ -73,6 +91,7 @@ class SearchStartDateTests(unittest.TestCase):
         self.assertIn('class="datepick-clear"', page)
         self.assertNotIn('id="clear-search-start-date">Search from today</button>', page)
         self.assertIn("dayBeforeBooking.setDate(dayBeforeBooking.getDate() - 1)", page)
+        self.assertIn('id="poll_interval_seconds" value="240"', page)
 
     def test_booking_prerequisite_can_be_dismissed_without_touching_config(self):
         page = app.render_wizard().decode("utf-8")
@@ -81,35 +100,36 @@ class SearchStartDateTests(unittest.TestCase):
         self.assertIn("localStorage.setItem(BOOKING_PREREQUISITE_DISMISSED_KEY, '1')", page)
         self.assertIn(".booking-note[hidden] { display: none; }", page)
 
-    def test_run_check_sends_lower_bound_and_filters_older_api_results(self):
+    def test_both_endpoints_send_late_start_and_keep_results_beyond_31_days(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             config_file, session_file = root / "config.json", root / "session.json"
-            
-            # Podmieniamy zegar na 2026-08-09 przy tworzeniu konfiguracji,
-            # aby data 2026-08-20 zmieściła się w 31-dniowym limicie testu:
-            with patch("info_kierowca_notifier.app.datetime") as mocked_datetime:
-                mocked_datetime.now.return_value.date.return_value = date(2026, 8, 9)
-                mocked_datetime.fromisoformat.side_effect = __import__("datetime").datetime.fromisoformat
-                config = app.build_config(payload(search_start_date="2026-08-20"))
+
+            with patch.object(app, "datetime", wraps=datetime) as clock:
+                clock.now.return_value = datetime(2026, 8, 9, 12)
+                config = app.build_config(payload(
+                    search_start_date="2026-10-01", current_slot_date="2026-12-01"
+                ))
 
             config_file.write_text(json.dumps(config))
             session_file.write_text(json.dumps({"cookies": {}}))
             calls = []
-            results = [{
-                "wordId": 26,
-                "wordName": "Test WORD",
-                "examCollectionForDay": [
-                    {"examType": "Theoretical", "theoryDateTime": "2026-08-19T10:00:00", "placeTheoryAmount": 1},
-                    {"examType": "Theoretical", "theoryDateTime": "2026-08-20T10:00:00", "placeTheoryAmount": 2},
-                ],
-            }]
+            exams = [
+                {"examType": "Theoretical", "theoryDateTime": "2026-09-30T10:00:00", "placeTheoryAmount": 1},
+                {"examType": "Theoretical", "theoryDateTime": "2026-10-01T10:00:00", "placeTheoryAmount": 2},
+            ]
 
-            def request(_url, _session, method="GET", json_body=None):
-                calls.append((method, json_body))
-                return (204, b"", {}) if method == "GET" else (200, json.dumps(results).encode(), {})
+            def request(url, _session, method="GET", json_body=None):
+                if method == "GET":
+                    return 204, b"", {}
+                calls.append((url, json_body["startDate"]))
+                if url == client.ONE_CENTER_SEARCH_URL:
+                    results = {"examCollectionForDay": [{"examCollections": exams}]}
+                else:
+                    results = [{"wordId": 26, "wordName": "Test WORD", "examCollectionForDay": exams}]
+                return 200, json.dumps(results).encode(), {}
 
-            class FixedDateTime(__import__("datetime").datetime):
+            class FixedDateTime(datetime):
                 @classmethod
                 def now(cls, tz=None):
                     return cls(2026, 8, 9, 12, 0, 0, tzinfo=tz)
@@ -119,14 +139,21 @@ class SearchStartDateTests(unittest.TestCase):
                  patch.object(notifier, "PAUSE_FILE", root / "pause"), \
                  patch.object(client, "do_request", side_effect=request), \
                  patch.object(notifier, "datetime", FixedDateTime), \
+                 patch.object(notifier, "_NEXT_ENDPOINT", "multi"), \
+                 patch.object(notifier, "_ENDPOINT_STATE", {
+                     "multi": {"remaining": 10, "reset_at": 0},
+                     "single": {"remaining": 10, "reset_at": 0},
+                 }), \
                  patch.object(notifier, "build_search_organization_ids", return_value=[26] * 5), \
                  patch.object(booking_launch, "trigger_open_browser"), \
                  patch.object(notifier, "push_ntfy"):
-                status = {"paused": False}
-                notifier.run_check(logging.getLogger("test"), status)
+                for endpoint in (client.SEARCH_URL, client.ONE_CENTER_SEARCH_URL):
+                    with self.subTest(endpoint=endpoint):
+                        status = {"paused": False}
+                        notifier.run_check(logging.getLogger("test"), status)
+                        self.assertEqual(calls[-1], (endpoint, "2026-10-01"))
 
-            self.assertEqual(calls[1][1]["startDate"], "2026-08-20")
-            self.assertEqual(
-                [hit["datetime"] for hit in status["current_hits"]],
-                ["2026-08-20T10:00:00"],
-            )
+                        self.assertEqual(
+                            [hit["datetime"] for hit in status["current_hits"]],
+                            ["2026-10-01T10:00:00"],
+                        )

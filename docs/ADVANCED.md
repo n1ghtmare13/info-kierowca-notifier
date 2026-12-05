@@ -93,8 +93,8 @@ extra setup.
    | `exam_types` | Which exam(s) to watch: `["Theoretical"]`, `["Practice"]`, or both `["Theoretical", "Practice"]` |
    | `ntfy_topic` | Your [ntfy.sh](https://ntfy.sh) topic for phone push (pick a long random string — anyone who knows it can read your notifications) |
    | `current_slot_date` | Date (`"YYYY-MM-DD"`) of your current booked slot. A found slot beats this (turns the dashboard red, and — when `phone_alerts` is on — sends a phone push) only if it's on a strictly earlier date; a different time on the same date doesn't count on its own (see `notifier.is_urgent()`). |
-   | `search_start_date` *(optional)* | Earliest acceptable available exam date (`"YYYY-MM-DD"`). Leave it blank (or omit it in an older config) to search from today. This lower bound is separate from `current_slot_date`; slots before it are ignored even if the API returns them. It must fall within the site's 31-day search horizon. |
-   | `poll_interval_seconds` *(optional, default `60`)* | Seconds between checks, clamped to 15–1800. Lower is more responsive but hits an undocumented API harder — 15s is a deliberate floor. Set with the dashboard Settings slider, or by hand. |
+   | `search_start_date` *(optional)* | Earliest acceptable exam date (`"YYYY-MM-DD"`). Leave it blank to search from two days ahead. Settings accepts a date from two days to six calendar months ahead, before `current_slot_date`. The app ignores any returned slots before the effective start date. |
+   | `poll_interval_seconds` *(optional, default `240`)* | Seconds between checks, clamped to 15–1800. Lower is more responsive but hits an undocumented API harder — 15s is a deliberate floor. Set with the dashboard Settings slider, or by hand. |
    | `earliest_slot_hour` / `latest_slot_hour` *(optional, default `0` / `24`)* | Preferred time-of-day window in whole hours, `latest` exclusive. A slot outside `[earliest, latest)` is ignored entirely — no push, no dashboard entry, nothing in history. Defaults span the whole day. Set with the dashboard's dual-handle time slider. |
    | `phone_alerts` *(optional, default `true`)* | Whether a slot that beats your booked date sends a phone push at all. Set to `false` to just watch the dashboard silently; the dashboard's red/gray colouring and `auto_open_browser` still work. |
    | `phone_alerts_relogin` *(optional, default `true`)* | Whether login recovery may send a phone push. With mObywatel this asks for a QR scan; with Profil Zaufany it reports an automatic-login failure that needs attention. Independent of slot-alert pushes. |
@@ -102,8 +102,8 @@ extra setup.
    | `headless_pz_login` *(optional, default `false`)* | Run automatic Profil Zaufany relogin in headless Chrome so no window appears. Google Messages Web must first be paired in the dedicated profile. This does not apply to the mObywatel QR flow. |
    | `auto_open_browser` *(optional, default `true`)* | Whether a found slot that beats your booked date should also launch `src/info_kierowca_notifier/booking/reschedule.py` (see [Reschedule assist](#reschedule-assist) below). Set to `false` to disable. |
 
-   Slots are only ever considered within 31 days out — that's a hard line on info-kierowca.pl
-   itself, not something this project can (or needs to) make configurable.
+   The portal determines how far ahead results are available. The notifier considers any returned
+   dates from the effective start date that match your search criteria.
 
 5. Run it — pick whichever fits your OS:
 
@@ -124,7 +124,7 @@ extra setup.
    ```
    Leave this running in a terminal, or set your OS to start it in the background for you (e.g. a
    Windows Task Scheduler task running at log-on, or a macOS `launchd` agent). It checks on
-   `config.json`'s `poll_interval_seconds` (default 60s, clamped to 15–1800), re-read fresh each
+   `config.json`'s `poll_interval_seconds` (default 240s, clamped to 15–1800), re-read fresh each
    cycle; `--interval` only sets the fallback used before that key exists.
 
    **Option C — systemd user units (Linux only, recommended if available: survives reboots and
@@ -274,9 +274,9 @@ booking you already hold; it cannot create a new one.
 Turn on "Auto-select the matching slot" in Settings → Automation (or add `"auto_select_slot": true`
 to `config.json` by hand) to go further: after landing on the empty date-range picker, it also expands the date group that
 matches the slot notifier.py just found, clicks the radio button for that exact exam type + time,
-and then clicks "Przejdź do podsumowania" (go to summary) to land on the summary/review screen. It
-deliberately never touches the "Data rozpoczęcia" field — every slot notifier finds is already
-within the ~31-day window the picker shows without changing it.
+and then clicks "Przejdź do podsumowania" (go to summary) to land on the summary/review screen.
+The helper looks in the portal's initial list of dates. If a later result is missing from that
+list, adjust "Data rozpoczęcia" in the portal to find it manually.
 
 With just this flag on, it stops there, unconditionally, on the summary/review screen: nothing past
 that click is automated, whether or not a matching slot was found (someone else may have taken it
@@ -359,14 +359,14 @@ installed predates the `OnActiveSec=10s` fix below — reinstall it (`cp systemd
 ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user restart
 info-kierowca-notifier.timer`).
 
-**Why `OnActiveSec` matters:** the timer also uses `OnBootSec=1min` + `OnUnitActiveSec=1min` for
-its normal every-60s cadence. Those alone are not enough to resume reliably: `OnBootSec` is
+**Why `OnActiveSec` matters:** the timer also uses `OnBootSec=1min` + `OnUnitActiveSec=4min` for
+its regular cadence. Those alone are not enough to resume reliably: `OnBootSec` is
 relative to *boot time*, so if you `start` the timer more than a minute after boot (the usual
 case), that trigger is already in the past and is skipped; `OnUnitActiveSec` has no reference
 point until the service has run at least once under this timer activation. Net effect: the timer
 reports `active` but never actually fires. `OnActiveSec=10s` is relative to when the *timer unit
 itself* starts, so every `start`/`restart` is guaranteed a first run ~10s later regardless of
-uptime, which then gives `OnUnitActiveSec` its reference point for the regular 60s cadence.
+uptime, which then gives `OnUnitActiveSec` its reference point for the regular four-minute cadence.
 
 ## Troubleshooting
 

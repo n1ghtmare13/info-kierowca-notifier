@@ -50,7 +50,7 @@ SEARCH_ORG_ID_COUNT = 5
 # MIN is a hard floor, not a UI default — a deliberate good-citizen limit on an
 # undocumented API; don't lower it without an explicit request. MAX is a sanity
 # cap so "watching" doesn't become effectively "not watching".
-DEFAULT_POLL_INTERVAL_SECONDS = 60
+DEFAULT_POLL_INTERVAL_SECONDS = 240
 MIN_POLL_INTERVAL_SECONDS = 15
 MAX_POLL_INTERVAL_SECONDS = 1800
 
@@ -104,31 +104,19 @@ def build_search_organization_ids(config):
     random.shuffle(filler_pool)
     return wanted + filler_pool[: SEARCH_ORG_ID_COUNT - len(wanted)]
 
-# The site itself won't show slots further out than this, so there's no
-# benefit to making it configurable — it's a hard line on info-kierowca.pl,
-# not a user preference.
-MAX_DAYS_AHEAD = 31
+SEARCH_START_MIN_DAYS_AHEAD = 2
+SEARCH_START_MAX_MONTHS_AHEAD = 6
 
 
 def search_start_date(value, *, today=None):
-    """Return the safe lower search bound for a config value.
-
-    This is intentionally separate from ``current_slot_date``: it selects
-    which available dates are worth considering, rather than deciding whether
-    a slot improves the user's existing booking. Missing or malformed values
-    preserve the historical behaviour of searching from today.
-    """
+    """Return the lower bound sent to the portal, which starts at today + 2 days."""
     today = today or date.today()
-    horizon = today + timedelta(days=MAX_DAYS_AHEAD)
-    if not value:
-        return today
+    minimum = today + timedelta(days=SEARCH_START_MIN_DAYS_AHEAD)
     try:
         parsed = date.fromisoformat(value) if isinstance(value, str) else None
     except ValueError:
         parsed = None
-    if parsed is None:
-        return today
-    return min(max(parsed, today), horizon)
+    return max(parsed, minimum) if parsed is not None else minimum
 
 class _PrivateRotatingFileHandler(logging.handlers.RotatingFileHandler):
     """chmod 0600 the log file every time it's (re)opened.
@@ -545,7 +533,7 @@ def run_check(logger, dash_status):
         update_status(dash_status, "unexpected", f"Refresh call returned {status}")
         return
 
-    # below applies it again in case the endpoint returns an older slot.
+    # Apply the start date to both the request and its returned slots.
     global _NEXT_ENDPOINT
     now = datetime.now()
     now_epoch = time.time()
@@ -642,7 +630,6 @@ def run_check(logger, dash_status):
 
     save_json(SESSION_FILE, session)
 
-    max_date = now + timedelta(days=MAX_DAYS_AHEAD)
     wanted_types = set(config["exam_types"])
     watch_ids = set(config["organization_ids"])
     # Hour-of-day preference (wizard's dual-handle slider) — [earliest, latest)
@@ -662,7 +649,7 @@ def run_check(logger, dash_status):
             if not dt_str:
                 continue
             dt = datetime.fromisoformat(dt_str)
-            if lower_date <= dt.date() and dt <= max_date and earliest_hour <= dt.hour < latest_hour:
+            if lower_date <= dt.date() and earliest_hour <= dt.hour < latest_hour:
                 hits.append((word.get("wordName"), exam_type, dt, places))
 
     hits.sort(key=lambda h: h[2])
@@ -797,7 +784,7 @@ def main():
         type=int,
         default=DEFAULT_POLL_INTERVAL_SECONDS,
         help=(
-            "Seconds between checks in --loop mode (default: 60). Only used "
+            "Seconds between checks in --loop mode (default: %(default)s). Only used "
             "as a fallback when config.json has no poll_interval_seconds "
             "(set via the app module's Settings page)."
         ),

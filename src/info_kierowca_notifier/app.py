@@ -8,6 +8,7 @@ Composes notifier (poll loop), web.server (status page), and auth.session
 (Chrome/QR login) rather than reimplementing any of
 them — see each module's own docstring for what it does on its own.
 """
+import calendar
 import http.server
 import json
 import os
@@ -254,9 +255,15 @@ def build_config(payload):
         except ValueError:
             raise ValueError("Earliest acceptable exam date must be a date like 2026-09-14")
         today = datetime.now().date()
-        horizon = today + timedelta(days=notifier.MAX_DAYS_AHEAD)
-        if not today <= parsed_search_start <= horizon:
-            raise ValueError("Earliest acceptable exam date must be within the next 31 days")
+        minimum = today + timedelta(days=notifier.SEARCH_START_MIN_DAYS_AHEAD)
+        target_month = today.month - 1 + notifier.SEARCH_START_MAX_MONTHS_AHEAD
+        max_year = today.year + target_month // 12
+        max_month = target_month % 12 + 1
+        maximum = date(max_year, max_month, min(today.day, calendar.monthrange(max_year, max_month)[1]))
+        if parsed_search_start < minimum:
+            raise ValueError("Earliest acceptable exam date must be at least 2 days from today")
+        if parsed_search_start > maximum:
+            raise ValueError("Earliest acceptable exam date must be within the next 6 months")
         if parsed_search_start >= parsed_current_slot:
             raise ValueError("Earliest acceptable exam date must be before the current booking date")
     else:
@@ -414,8 +421,11 @@ def build_pkk_prefill():
 
 
 def render_wizard(existing_config=None, pkk_profiles=None):
+    page = WIZARD_PAGE.replace("__DEFAULT_POLL_INTERVAL__", str(notifier.DEFAULT_POLL_INTERVAL_SECONDS))
+    page = page.replace("__SEARCH_START_MIN_DAYS__", str(notifier.SEARCH_START_MIN_DAYS_AHEAD))
+    page = page.replace("__SEARCH_START_MAX_MONTHS__", str(notifier.SEARCH_START_MAX_MONTHS_AHEAD))
     centers_json = json.dumps(WORD_CENTERS, ensure_ascii=False).replace("</", "<\\/")
-    page = WIZARD_PAGE.replace("__CENTERS_JSON__", centers_json)
+    page = page.replace("__CENTERS_JSON__", centers_json)
     page = page.replace("__CENTER_COUNT__", str(len(WORD_CENTERS)))
     categories_json = json.dumps(CATEGORIES, ensure_ascii=False).replace("</", "<\\/")
     page = page.replace("__CATEGORIES_JSON__", categories_json)

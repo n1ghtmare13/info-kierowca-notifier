@@ -745,12 +745,9 @@ def try_select_target_slot(host, port, target_slot_json, confirm=False, page_tar
     --target-slot (itself only ever passed when config's experimental
     auto_select_slot flag is on — see booking.launch.trigger_open_browser()).
 
-    Slots within a ~31-day window show up in the "Najbliższe dostępne
-    terminy" list on the date-picker screen without needing to touch the
-    "Data rozpoczęcia" field at all — every slot notifier.py finds is
-    already inside that window (MAX_DAYS_AHEAD), so this deliberately
-    doesn't attempt to drive that date input. Confirmed live 2026-07-20:
-    the field only matters for pushing the window further out than that.
+    Looks for the target in the date picker's initial "Najbliższe dostępne
+    terminy" list. If the date is outside that list, the user can adjust
+    "Data rozpoczęcia" manually.
 
     Expands the date group matching the target's date, selects the radio
     button matching its exam type + time, then clicks "Przejdź do
