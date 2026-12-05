@@ -4,7 +4,7 @@ Slot checker for info-kierowca.pl (Polish driving exam booking). Polls two endpo
 on a matching hit it can also open a pre-authenticated browser and click through to the reschedule
 date-picker for your existing booking, but stops there — picking the new date and every confirm
 step past that is always a real click from you (see `src/info_kierowca_notifier/booking/reschedule.py`). Runtime HTTPS
-trust uses `truststore` (Python 3.10+) and `certifi`; source runs install these from
+trust uses `truststore` and `certifi`; source runs install these from
 `pyproject.toml` with `uv sync`, while release binaries bundle both.
 
 ## Commands
