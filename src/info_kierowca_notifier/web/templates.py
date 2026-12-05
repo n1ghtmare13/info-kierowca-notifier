@@ -753,7 +753,7 @@ WIZARD_PAGE = """<!doctype html>
         <input type="hidden" id="search_start_date">
         <div class="calendar" id="search-start-calendar"></div>
       </div>
-      <div class="hint">Choose a search start date from 2 days to 6 months ahead. Leave blank to search from 2 days ahead.</div>
+      <div class="hint">Single and Multi start searching from this date. Choose a date 2 days to 6 months ahead, or leave it blank to search from 2 days ahead.</div>
 
       <div class="freq-head" style="margin-top:1rem;">
         <label for="time_from_slider">Preferred time of day</label>
