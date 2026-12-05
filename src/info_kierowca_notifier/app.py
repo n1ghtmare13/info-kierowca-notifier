@@ -16,6 +16,7 @@ import re
 import secrets
 import socket
 import socketserver
+import ssl
 import sys
 import threading
 import time
@@ -866,7 +867,12 @@ def run_internal_open_browser():
 
 
 def run_tls_smoke():
-    """Minimal frozen-build check: make one verified HTTPS request and exit."""
+    """Report the bundled runtime and make one verified HTTPS request."""
+    version = ".".join(str(part) for part in sys.version_info[:3])
+    print(f"Packaged Python {version}; {ssl.OPENSSL_VERSION}.")
+    expected_version = os.environ.get("RELEASE_PYTHON")
+    if expected_version and version != expected_version:
+        raise RuntimeError(f"Expected packaged Python {expected_version}, got {version}")
     req = urllib.request.Request("https://example.com/", headers={"User-Agent": "ikw-tls-smoke"})
     with tls_transport.urlopen(req, timeout=15) as response:
         if response.status != 200:
