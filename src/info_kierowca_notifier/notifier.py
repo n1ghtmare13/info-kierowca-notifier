@@ -395,6 +395,10 @@ SEARCH_QUOTA = 10
 SEARCH_WINDOW_SECONDS = 3600
 SEARCH_RESET_MARGIN_SECONDS = 5
 SEARCH_RESERVES = {"multi": 0, "single": 3}
+# Multi (MultipleCentersExams) only returns slots within a window counted
+# from startDate. Live-measured 2026-12-05: 27 days out is returned,
+# 34 days out is not; exact boundary is somewhere in [28, 33] days.
+MULTI_SEARCH_WINDOW_DAYS = 28
 
 
 def available_search_modes(status, now):
@@ -601,6 +605,9 @@ def run_check(logger, dash_status):
         org_ids_payload = build_search_organization_ids(config)
         dash_status["next_search_mode"] = "single"
 
+    # The dashboard reads this to caveat kept Single hits after a Multi tick.
+    dash_status["last_search_mode"] = mode
+
     payload = {
         "startDate": lower_date.isoformat(),
         "organizationId": org_ids_payload,
@@ -681,7 +688,8 @@ def run_check(logger, dash_status):
 
     hits.sort(key=lambda h: h[2])
     hit_dicts = [
-        {"word": w, "exam_type": t, "datetime": dt.isoformat(), "places": n}
+        {"word": w, "exam_type": t, "datetime": dt.isoformat(), "places": n,
+         "search_mode": mode}
         for w, t, dt, n in hits
     ]
 
@@ -727,7 +735,19 @@ def run_check(logger, dash_status):
     else:
         logger.info("outcome=no_slot status=%s", status)
         dash_status["last_push_signature"] = None
-        update_status(dash_status, "no_slot", "", hit_dicts)
+        if mode == "multi":
+            # Multi cannot see past its window; keep Single-sourced hits
+            # that lie beyond it so the dashboard keeps showing them
+            # until the next Single tick re-verifies them.
+            kept = [
+                h for h in dash_status.get("current_hits", [])
+                if h.get("search_mode") == "single"
+                and date.fromisoformat(h["datetime"][:10])
+                > lower_date + timedelta(days=MULTI_SEARCH_WINDOW_DAYS)
+            ]
+            update_status(dash_status, "no_slot", "", kept)
+        else:
+            update_status(dash_status, "no_slot", "", hit_dicts)
 
 
 def configured_poll_interval(default=DEFAULT_POLL_INTERVAL_SECONDS):

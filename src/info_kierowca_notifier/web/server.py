@@ -166,6 +166,12 @@ function fastestOf(hits) {
   return hits.reduce((a, b) => (new Date(a.datetime) < new Date(b.datetime) ? a : b));
 }
 
+function searchModeLabel(f) {
+  // Hits recorded before search_mode was introduced carry no field.
+  if (!f.search_mode) return "";
+  return ` · ${f.search_mode === "single" ? ui("Single") : ui("Multi")}`;
+}
+
 async function poll() {
   let data;
   try {
@@ -213,7 +219,7 @@ async function poll() {
   } else if (data.outcome === "slot_found" && fastest) {
     body.className = data.urgent ? "hit-soon" : "hit-far";
     headline.textContent = fmtDateTime(fastest.datetime);
-    subline.textContent = `${fastest.word} · ${fastest.places} ${ui("spots")}`;
+    subline.textContent = `${fastest.word} · ${fastest.places} ${ui("spots")}${searchModeLabel(fastest)}`;
     detail.textContent = "";
   } else if (data.outcome === "auth_expired") {
     body.className = "error";
@@ -250,9 +256,18 @@ async function poll() {
     detail.textContent = data.message ? ui(data.message) : ui("Unexpected response — check manually");
   } else if (data.outcome === "no_slot") {
     body.className = "none";
-    headline.textContent = ui("No matching slots");
-    subline.textContent = "";
-    detail.textContent = ui("This is the result of the last search. Single and Multi can return different slots.");
+    // A Multi tick that found nothing keeps Single-sourced hits beyond
+    // Multi's 28-day window (see notifier.run_check) — show them with a
+    // caveat rather than an empty "no slots".
+    if (data.last_search_mode === "multi" && fastest) {
+      headline.textContent = fmtDateTime(fastest.datetime);
+      subline.textContent = `${fastest.word} · ${fastest.places} ${ui("spots")}${searchModeLabel(fastest)}`;
+      detail.textContent = ui("This slot was found by Single — it is beyond Multi's 28-day search window, so Multi cannot confirm it. The next Single check will re-verify.");
+    } else {
+      headline.textContent = ui("No matching slots");
+      subline.textContent = "";
+      detail.textContent = ui("This is the result of the last search. Single and Multi can return different slots.");
+    }
   } else {
     body.className = "none";
     headline.textContent = ui("Waiting for first check…");
@@ -284,7 +299,7 @@ async function poll() {
     // History entries written before the schema narrowed carry the full
     // "hits" list instead of a precomputed "fastest" — read either.
     const f = entry.fastest || fastestOf(entry.hits);
-    const text = f ? `${fmtShort(f.datetime)} · ${f.word} (${f.places})` : ui("no matching slots in this search");
+    const text = f ? `${fmtShort(f.datetime)} · ${f.word} (${f.places})${searchModeLabel(f)}` : ui("no matching slots in this search");
     div.innerHTML = `<span class="ts">${fmtDateTime(entry.seen_at)}</span>${text}`;
     history.appendChild(div);
   });

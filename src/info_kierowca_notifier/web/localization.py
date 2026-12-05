@@ -138,6 +138,8 @@ LOCALIZATION_SCRIPT = r"""
     'No Chrome, Edge, or other Chromium-based browser was found on this machine. Install one and try again.': 'Na tym komputerze nie znaleziono Chrome, Edge ani innej przeglądarki opartej na Chromium. Zainstaluj ją i spróbuj ponownie.',
     'Session expired': 'Sesja wygasła', 'Offline': 'Offline', "Something's wrong": 'Coś poszło nie tak', 'No matching slots': 'Brak pasujących terminów', 'Waiting for first check…': 'Oczekiwanie na pierwsze sprawdzenie…', 'Checking any moment now…': 'Sprawdzenie nastąpi za chwilę…',
     'This is the result of the last search. Single and Multi can return different slots.': 'To wynik ostatniego sprawdzenia. Single i Multi mogą zwracać inne terminy.',
+    "This slot was found by Single — it is beyond Multi's 28-day search window, so Multi cannot confirm it. The next Single check will re-verify.": 'Ten termin znalazło wyszukiwanie Single — jest poza 28-dniowym oknem wyszukiwania Multi, więc Multi nie może go potwierdzić. Następne sprawdzenie Single ponownie go zweryfikuje.',
+    'Single': 'Single', 'Multi': 'Multi',
     'Session expired — manual retry required': 'Sesja wygasła — wymagane ręczne ponowienie',
     'Automatic login is paused after repeated failures — open Settings and click "Get new session now."': 'Automatyczne logowanie jest wstrzymane po kilku nieudanych próbach — otwórz Ustawienia i kliknij „Pobierz nową sesję teraz”.',
     'Rate limit reached': 'Osiągnięto limit zapytań',
