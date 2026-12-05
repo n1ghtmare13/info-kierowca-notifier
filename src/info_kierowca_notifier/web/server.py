@@ -142,6 +142,7 @@ const uiLocale = () => window.ikwI18n && window.ikwI18n.lang() === "pl" ? "pl-PL
 // wait, jitter included) - so the countdown counts down to the real next
 // check instead of guessing from a fixed interval.
 let nextCheckAt = null;
+let searchResumeAt = null;
 
 function fmtDateTime(iso) {
   if (!iso) return "";
@@ -187,6 +188,7 @@ async function poll() {
   const history = document.getElementById("history");
 
   const fastest = fastestOf(data.current_hits);
+  searchResumeAt = data.search_resume_at ? data.search_resume_at * 1000 : null;
   isPaused = !!data.paused;
   headlineIconPause.style.display = isPaused ? "none" : "";
   headlineIconPlay.style.display = isPaused ? "" : "none";
@@ -238,7 +240,9 @@ async function poll() {
     body.className = "none";
     headline.textContent = ui("Rate limit reached");
     subline.textContent = "";
-    detail.textContent = data.message ? ui(data.message) : ui("Too many requests — cooling down");
+    detail.textContent = searchResumeAt
+      ? `${ui("Search resumes at")} ${fmtDateTime(searchResumeAt)}`
+      : ui(data.message || "Too many requests — cooling down");
   } else if (data.outcome === "unexpected" || data.outcome === "unparseable") {
     body.className = "error";
     headline.textContent = ui("Something's wrong");
@@ -289,14 +293,16 @@ async function poll() {
 
 function tickCountdown() {
   const el = document.getElementById("countdown");
-  if (isPaused || nextCheckAt === null) { el.textContent = ""; return; }
-  const remaining = Math.round((nextCheckAt - Date.now()) / 1000);
+  const deadline = searchResumeAt ?? nextCheckAt;
+  if (isPaused || deadline === null) { el.textContent = ""; return; }
+  const remaining = Math.ceil((deadline - Date.now()) / 1000);
   if (remaining <= 0) {
     el.textContent = ui("Checking any moment now…");
   } else {
     const m = Math.floor(remaining / 60);
     const s = remaining % 60;
-    el.textContent = `${ui("Next check in")} ${m}:${String(s).padStart(2, "0")}`;
+    const label = searchResumeAt ? ui("Search resumes in") : ui("Next check in");
+    el.textContent = `${label} ${m}:${String(s).padStart(2, "0")}`;
   }
 }
 

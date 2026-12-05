@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 from datetime import date, datetime, timedelta
+from email.utils import parsedate_to_datetime
 
 from info_kierowca_notifier import client
 from info_kierowca_notifier.auth import launch as auth_launch
@@ -390,11 +391,57 @@ def should_proactively_relogin(config, captured_at, *, now=None):
     remaining = expires_at - now
     return 0 < remaining <= PZ_PROACTIVE_RELOGIN_LEAD_SECONDS
 
-_ENDPOINT_STATE = {
-    "multi": {"remaining": 10, "reset_at": 0},
-    "single": {"remaining": 10, "reset_at": 0},
-}
-_NEXT_ENDPOINT = "multi"
+SEARCH_QUOTA = 10
+SEARCH_WINDOW_SECONDS = 3600
+SEARCH_RESET_MARGIN_SECONDS = 5
+SEARCH_RESERVES = {"multi": 0, "single": 3}
+
+
+def available_search_modes(status, now):
+    """Return modes with quota and publish the next search time if both must wait."""
+    endpoints = status.setdefault("search_endpoints", {})
+    available = []
+    for mode, reserve in SEARCH_RESERVES.items():
+        endpoint = endpoints.setdefault(mode, {"remaining": SEARCH_QUOTA, "reset_at": 0})
+        if now >= endpoint["reset_at"] + SEARCH_RESET_MARGIN_SECONDS:
+            endpoint.update(remaining=SEARCH_QUOTA, reset_at=0)
+        if endpoint["remaining"] > reserve:
+            available.append(mode)
+
+    status["search_resume_at"] = None if available else (
+        min(endpoints[mode]["reset_at"] for mode in SEARCH_RESERVES) + SEARCH_RESET_MARGIN_SECONDS
+    )
+    return available
+
+
+def record_search_quota(endpoint, http_status, headers, now):
+    """Track server limits independently for each search endpoint."""
+    if http_status not in (200, 429):
+        return
+
+    headers = headers or {}
+
+    def header(name):
+        return str(headers.get(name, headers.get(name.lower(), ""))).strip()
+
+    reset = header("X-RateLimit-Reset")
+    server_reset = int(reset) if reset.isdecimal() and int(reset) > now else 0
+    if http_status == 429:
+        retry = header("Retry-After")
+        try:
+            retry_at = now + int(retry) if retry.isdecimal() else parsedate_to_datetime(retry).timestamp()
+        except (ValueError, OverflowError, OSError):
+            retry_at = 0
+        deadline = max(server_reset, retry_at)
+        endpoint.update(remaining=0, reset_at=deadline if deadline >= now else now + SEARCH_WINDOW_SECONDS)
+        return
+
+    remaining = header("X-RateLimit-Remaining")
+    if remaining.isdecimal():
+        endpoint["remaining"] = min(SEARCH_QUOTA, int(remaining))
+    else:
+        endpoint["remaining"] = max(0, endpoint["remaining"] - 1)
+    endpoint["reset_at"] = server_reset or endpoint["reset_at"] or now + SEARCH_WINDOW_SECONDS
 
 
 def normalize_search_results(data, default_org_id=None):
@@ -534,34 +581,25 @@ def run_check(logger, dash_status):
         return
 
     # Apply the start date to both the request and its returned slots.
-    global _NEXT_ENDPOINT
     now = datetime.now()
-    now_epoch = time.time()
+    available = available_search_modes(dash_status, time.time())
+    if not available:
+        logger.info("outcome=rate_limited resume_at=%s", dash_status["search_resume_at"])
+        update_status(dash_status, "rate_limited", "")
+        return
     lower_date = search_start_date(config.get("search_start_date"), today=now.date())
-
-    if now_epoch >= _ENDPOINT_STATE["single"]["reset_at"]:
-        _ENDPOINT_STATE["single"]["remaining"] = 10
-    if now_epoch >= _ENDPOINT_STATE["multi"]["reset_at"]:
-        _ENDPOINT_STATE["multi"]["remaining"] = 10
-
-    can_use_single = _ENDPOINT_STATE["single"]["remaining"] > 3
-    can_use_multi = _ENDPOINT_STATE["multi"]["remaining"] > 0
-
-    mode = _NEXT_ENDPOINT
-    if mode == "single" and not can_use_single and can_use_multi:
-        mode = "multi"
-    elif mode == "multi" and not can_use_multi and can_use_single:
-        mode = "single"
+    preferred_mode = dash_status.get("next_search_mode", "multi")
+    mode = preferred_mode if preferred_mode in available else available[0]
 
     primary_org_id = config["organization_ids"][0]
     if mode == "single":
         search_url = client.ONE_CENTER_SEARCH_URL
         org_ids_payload = [primary_org_id]
-        _NEXT_ENDPOINT = "multi"
+        dash_status["next_search_mode"] = "multi"
     else:
         search_url = client.SEARCH_URL
         org_ids_payload = build_search_organization_ids(config)
-        _NEXT_ENDPOINT = "single"
+        dash_status["next_search_mode"] = "single"
 
     payload = {
         "startDate": lower_date.isoformat(),
@@ -574,13 +612,14 @@ def run_check(logger, dash_status):
         search_url, session, method="POST", json_body=payload
     )
 
-    if _headers:
-        rem = _headers.get("X-RateLimit-Remaining") or _headers.get("x-ratelimit-remaining")
-        reset = _headers.get("X-RateLimit-Reset") or _headers.get("x-ratelimit-reset")
-        if rem and str(rem).isdigit():
-            _ENDPOINT_STATE[mode]["remaining"] = int(rem)
-        if reset and str(reset).isdigit():
-            _ENDPOINT_STATE[mode]["reset_at"] = int(reset)
+    endpoint = dash_status["search_endpoints"][mode]
+    response_time = time.time()
+    if status == 200 and response_time >= endpoint["reset_at"] + SEARCH_RESET_MARGIN_SECONDS:
+        endpoint.update(remaining=SEARCH_QUOTA, reset_at=0)
+    record_search_quota(endpoint, status, _headers, response_time)
+    if status in (200, 429):
+        available_search_modes(dash_status, response_time)
+        save_status(dash_status)
 
     if status is None:
         detail = body[:200].decode(errors="replace") if body else ""
@@ -591,22 +630,10 @@ def run_check(logger, dash_status):
         _handle_auth_expired(logger, dash_status, config, status, "search")
         return
     if status == 429:
-        retry_after = 3600
-        if _headers:
-            raw_retry = _headers.get("Retry-After")
-            if raw_retry and str(raw_retry).isdigit():
-                retry_after = int(raw_retry)
-            else:
-                raw_reset = _headers.get("X-RateLimit-Reset")
-                if raw_reset and str(raw_reset).isdigit():
-                    diff = int(raw_reset) - int(time.time())
-                    if diff > 0:
-                        retry_after = diff
-
-        logger.info("outcome=rate_limited retry_after=%s mode=%s", retry_after, mode)
-        mins = round(retry_after / 60)
-        update_status(dash_status, "rate_limited", f"Rate limit reached — will retry in ~{mins} min")
-        return retry_after + 5
+        logger.info("outcome=rate_limited reset_at=%s mode=%s", endpoint["reset_at"], mode)
+        if dash_status["search_resume_at"] is not None:
+            update_status(dash_status, "rate_limited", "")
+        return
     if status != 200:
         detail = body[:200].decode(errors="replace") if body else ""
         logger.info("outcome=unexpected status=%s stage=search detail=%r mode=%s", status, detail, mode)
@@ -750,16 +777,18 @@ def loop(logger, dash_status, interval=None, stop_event=None, wake_event=None):
     default_interval = interval or DEFAULT_POLL_INTERVAL_SECONDS
     logger.info("outcome=loop_start interval=%s", default_interval)
     while not stop_event.is_set():
-        wait_override = None
         try:
-            wait_override = run_check(logger, dash_status)
+            run_check(logger, dash_status)
         except Exception:
             logger.exception("outcome=crash stage=run_check")
 
-        if wait_override is not None:
-            wait_s = wait_override
-        else:
-            wait_s = jittered_wait(configured_poll_interval(default_interval))
+        wait_s = jittered_wait(configured_poll_interval(default_interval))
+        resume_at = dash_status.get("search_resume_at")
+        if resume_at is not None and not dash_status.get("paused"):
+            remaining = resume_at - time.time()
+            if remaining > 0:
+                # Keep refreshing the session on the normal cadence while quota is blocked.
+                wait_s = min(wait_s, remaining)
 
         dash_status["next_check_at"] = (datetime.now() + timedelta(seconds=wait_s)).isoformat()
         save_status(dash_status)

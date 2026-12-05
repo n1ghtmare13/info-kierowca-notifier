@@ -139,17 +139,12 @@ class SearchStartDateTests(unittest.TestCase):
                  patch.object(notifier, "PAUSE_FILE", root / "pause"), \
                  patch.object(client, "do_request", side_effect=request), \
                  patch.object(notifier, "datetime", FixedDateTime), \
-                 patch.object(notifier, "_NEXT_ENDPOINT", "multi"), \
-                 patch.object(notifier, "_ENDPOINT_STATE", {
-                     "multi": {"remaining": 10, "reset_at": 0},
-                     "single": {"remaining": 10, "reset_at": 0},
-                 }), \
                  patch.object(notifier, "build_search_organization_ids", return_value=[26] * 5), \
                  patch.object(booking_launch, "trigger_open_browser"), \
                  patch.object(notifier, "push_ntfy"):
+                status = {"paused": False}
                 for endpoint in (client.SEARCH_URL, client.ONE_CENTER_SEARCH_URL):
                     with self.subTest(endpoint=endpoint):
-                        status = {"paused": False}
                         notifier.run_check(logging.getLogger("test"), status)
                         self.assertEqual(calls[-1], (endpoint, "2026-10-01"))
 

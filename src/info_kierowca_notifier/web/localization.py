@@ -141,6 +141,8 @@ LOCALIZATION_SCRIPT = r"""
     'Automatic login is paused after repeated failures — open Settings and click "Get new session now."': 'Automatyczne logowanie jest wstrzymane po kilku nieudanych próbach — otwórz Ustawienia i kliknij „Pobierz nową sesję teraz”.',
     'Rate limit reached': 'Osiągnięto limit zapytań',
     'Too many requests — cooling down': 'Zbyt wiele zapytań — oczekiwanie na odblokowanie',
+    'Search resumes at': 'Wyszukiwanie wznowi się o',
+    'Search resumes in': 'Wznowienie wyszukiwania za',
   };
   const originals = new WeakMap();
   function lang() { return localStorage.getItem(KEY) === 'pl' ? 'pl' : 'en'; }

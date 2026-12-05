@@ -14,7 +14,7 @@ can sit at the bottom of the import graph and be safely imported everywhere.
 """
 from pathlib import Path
 
-__version__ = "2.3.10"
+__version__ = "2.3.11"
 
 CONFIG_DIR = Path.home() / ".config" / "info-kierowca-notifier"
 CONFIG_FILE = CONFIG_DIR / "config.json"
@@ -104,6 +104,7 @@ def empty_status():
         "history": [],
         "paused": False,
         "next_check_at": None,
+        "search_resume_at": None,
         "session_expires_estimate": None,
         "relogin_manual_required": False,
     }

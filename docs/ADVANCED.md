@@ -105,6 +105,11 @@ extra setup.
    The portal determines how far ahead results are available. The notifier considers any returned
    dates from the effective start date that match your search criteria.
 
+   The notifier alternates between Multi and Single. It uses up to 10 Multi searches per
+   hour and leaves 3 of the 10 Single searches in reserve. When both modes must wait, the
+   dashboard shows the next available search time. The limits and any HTTP 429 cooldown
+   survive a restart.
+
 5. Run it — pick whichever fits your OS:
 
    **Option A — `python -m info_kierowca_notifier` (the same all-in-one wizard + dashboard + Quit button the downloaded
