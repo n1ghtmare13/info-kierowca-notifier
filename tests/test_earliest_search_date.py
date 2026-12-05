@@ -114,6 +114,7 @@ class SearchStartDateTests(unittest.TestCase):
             config_file.write_text(json.dumps(config))
             session_file.write_text(json.dumps({"cookies": {}}))
             calls = []
+            alert_actions = []
             exams = [
                 {"examType": "Theoretical", "theoryDateTime": "2026-09-30T10:00:00", "placeTheoryAmount": 1},
                 {"examType": "Theoretical", "theoryDateTime": "2026-10-01T10:00:00", "placeTheoryAmount": 2},
@@ -140,13 +141,17 @@ class SearchStartDateTests(unittest.TestCase):
                  patch.object(client, "do_request", side_effect=request), \
                  patch.object(notifier, "datetime", FixedDateTime), \
                  patch.object(notifier, "build_search_organization_ids", return_value=[26] * 5), \
-                 patch.object(booking_launch, "trigger_open_browser"), \
-                 patch.object(notifier, "push_ntfy"):
+                 patch.object(booking_launch, "trigger_open_browser",
+                              side_effect=lambda *args, **kwargs: alert_actions.append("browser")), \
+                 patch.object(notifier, "push_ntfy",
+                              side_effect=lambda *args, **kwargs: alert_actions.append("phone")):
                 status = {"paused": False}
                 for endpoint in (client.SEARCH_URL, client.ONE_CENTER_SEARCH_URL):
                     with self.subTest(endpoint=endpoint):
+                        alert_actions.clear()
                         notifier.run_check(logging.getLogger("test"), status)
                         self.assertEqual(calls[-1], (endpoint, "2026-10-01"))
+                        self.assertEqual(alert_actions, ["browser", "phone"])
 
                         self.assertEqual(
                             [hit["datetime"] for hit in status["current_hits"]],

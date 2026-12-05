@@ -698,7 +698,14 @@ def run_check(logger, dash_status):
         fastest = fastest_of(hit_dicts)
         urgent = is_urgent(datetime.fromisoformat(fastest["datetime"]), config)
         if urgent:
-            if push_signature(fastest) != dash_status.get("last_push_signature"):
+            signature = push_signature(fastest)
+            if signature != dash_status.get("last_push_signature"):
+                dash_status["last_push_signature"] = signature
+                # Chrome starts in a separate process and can load while ntfy responds.
+                try:
+                    booking_launch.trigger_open_browser(logger, config, target_hit=fastest)
+                except Exception:
+                    logger.exception("outcome=open_browser_launch_failed")
                 if config.get("phone_alerts", True):
                     push_body = "{} · {} · {} spots".format(
                         datetime.fromisoformat(fastest["datetime"]).strftime("%a %d %b, %H:%M"),
@@ -713,8 +720,6 @@ def run_check(logger, dash_status):
                         priority="urgent",
                     )
                     logger.info("outcome=push_sent detail=%r", fastest)
-                dash_status["last_push_signature"] = push_signature(fastest)
-                booking_launch.trigger_open_browser(logger, config, target_hit=fastest)
         else:
             dash_status["last_push_signature"] = None
 
