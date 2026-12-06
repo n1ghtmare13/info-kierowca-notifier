@@ -167,10 +167,17 @@ function fastestOf(hits) {
 }
 
 function searchModeLabel(f) {
-  // Hits recorded before search_mode was introduced carry no field.
+  // Older history records may not carry a search mode.
   if (!f.search_mode) return "";
   return ` · ${f.search_mode === "single" ? ui("Single") : ui("Multi")}`;
 }
+
+const searchOutcomeLabels = {
+  network_error: "Offline",
+  auth_expired: "Session expired",
+  rate_limited: "Rate limit reached",
+  unexpected: "Unexpected response — check manually"
+};
 
 async function poll() {
   let data;
@@ -299,8 +306,13 @@ async function poll() {
     // History entries written before the schema narrowed carry the full
     // "hits" list instead of a precomputed "fastest" — read either.
     const f = entry.fastest || fastestOf(entry.hits);
-    const text = f ? `${fmtShort(f.datetime)} · ${f.word} (${f.places})${searchModeLabel(f)}` : ui("no matching slots in this search");
-    div.innerHTML = `<span class="ts">${fmtDateTime(entry.seen_at)}</span>${text}`;
+    const text = f
+      ? `${fmtShort(f.datetime)} · ${f.word} (${f.places})`
+      : ui(searchOutcomeLabels[entry.outcome] || "no matching slots in this search");
+    const timestamp = document.createElement("span");
+    timestamp.className = "ts";
+    timestamp.textContent = fmtDateTime(entry.seen_at);
+    div.append(timestamp, text + searchModeLabel(entry.search_mode ? entry : (f || entry)));
     history.appendChild(div);
   });
   history.classList.toggle("ikw-overflowing", history.scrollHeight > history.clientHeight + 1);

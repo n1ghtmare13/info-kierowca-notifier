@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from collections import Counter, deque
 from contextlib import ExitStack
+from datetime import datetime
 from email.utils import formatdate
 from pathlib import Path
 from unittest.mock import patch
@@ -88,6 +89,39 @@ class SearchRateLimitTests(unittest.TestCase):
         self.assertEqual(self.searches, [client.SEARCH_URL, client.ONE_CENTER_SEARCH_URL])
         self.assertEqual(self.status["search_resume_at"], 2005)
         self.assertEqual(self.status["search_endpoints"]["single"]["reset_at"], 3000)
+        self.assertEqual(
+            [(entry["search_mode"], entry["outcome"]) for entry in self.status["history"]],
+            [("multi", "rate_limited"), ("single", "rate_limited")],
+        )
 
         self.check(2005)
         self.assertEqual(self.searches, [client.SEARCH_URL, client.ONE_CENTER_SEARCH_URL, client.SEARCH_URL])
+
+    def test_history_records_repeat_results_and_empty_multi_with_a_kept_slot(self):
+        result = json.dumps([{
+            "wordId": 26,
+            "wordName": "Test WORD",
+            "examCollectionForDay": [{
+                "examType": "Practice",
+                "practiceDateTime": "2027-01-30T12:30:00",
+                "placePracticeAmount": 1,
+            }],
+        }]).encode()
+        self.responses.extend([(200, b"[]", {}), (200, result, {})] * 2)
+
+        with patch.object(notifier, "datetime", wraps=datetime) as local_datetime:
+            for tick in range(4):
+                local_datetime.now.return_value = datetime(2026, 12, 6, 12, tick * 4)
+                self.check(1000 + tick * 240)
+                self.status = notifier.load_status()
+                if tick == 2:
+                    self.assertEqual(self.status["current_hits"][0]["search_mode"], "single")
+
+        history = self.status["history"]
+        self.assertEqual(
+            [(entry["search_mode"], entry["outcome"]) for entry in history],
+            [("multi", "no_slot"), ("single", "slot_found")] * 2,
+        )
+        self.assertIsNone(history[2]["fastest"])
+        self.assertEqual(history[1]["fastest"], history[3]["fastest"])
+        self.assertEqual(history[3]["seen_at"], "2026-12-06T12:12:00")

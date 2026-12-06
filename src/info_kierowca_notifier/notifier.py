@@ -311,20 +311,18 @@ def update_status(status, outcome, message="", current_hits=None, urgent=False):
     status["urgent"] = urgent
     if current_hits is not None:
         status["current_hits"] = current_hits
-        signature = fastest_of(current_hits)
-        if signature != status.get("last_signature"):
-            # Only the fastest hit is stored, not the whole list: that is the
-            # only field either dashboard ever reads back out of history, and
-            # a busy check can return dozens of hits that would otherwise be
-            # rewritten every 60s and re-parsed by the page every 5s. Older
-            # entries carrying the full "hits" list still render — see
-            # web.server's PAGE, which falls back to them.
-            status.setdefault("history", []).append(
-                {"seen_at": status["last_check"], "fastest": signature}
-            )
-            status["history"] = status["history"][-MAX_HISTORY:]
-            status["last_signature"] = signature
     save_status(status)
+
+
+def add_search_history(status, mode, outcome, hits=()):
+    history = status.setdefault("history", [])
+    history.append({
+        "seen_at": datetime.now().isoformat(),
+        "search_mode": mode,
+        "outcome": outcome,
+        "fastest": fastest_of(hits),
+    })
+    del history[:-MAX_HISTORY]
 
 
 def notify(summary, body, urgency="normal"):
@@ -631,19 +629,25 @@ def run_check(logger, dash_status):
     if status is None:
         detail = body[:200].decode(errors="replace") if body else ""
         logger.info("outcome=network_error stage=search detail=%r", detail)
+        add_search_history(dash_status, mode, "network_error")
         update_status(dash_status, "network_error", "Can't reach info-kierowca.pl — will retry")
         return
     if status in (401, 403):
+        add_search_history(dash_status, mode, "auth_expired")
         _handle_auth_expired(logger, dash_status, config, status, "search")
         return
     if status == 429:
         logger.info("outcome=rate_limited reset_at=%s mode=%s", endpoint["reset_at"], mode)
+        add_search_history(dash_status, mode, "rate_limited")
         if dash_status["search_resume_at"] is not None:
             update_status(dash_status, "rate_limited", "")
+        else:
+            save_status(dash_status)
         return
     if status != 200:
         detail = body[:200].decode(errors="replace") if body else ""
         logger.info("outcome=unexpected status=%s stage=search detail=%r mode=%s", status, detail, mode)
+        add_search_history(dash_status, mode, "unexpected")
         update_status(dash_status, "unexpected", f"Search call returned {status}")
         return
 
@@ -659,6 +663,7 @@ def run_check(logger, dash_status):
             "Search response wasn't the expected JSON — CAPTCHA? layout change? check manually",
             "critical",
         )
+        add_search_history(dash_status, mode, "unexpected")
         update_status(dash_status, "unexpected", "Response wasn't the expected JSON shape")
         return
 
@@ -692,6 +697,8 @@ def run_check(logger, dash_status):
          "search_mode": mode}
         for w, t, dt, n in hits
     ]
+
+    add_search_history(dash_status, mode, "slot_found" if hits else "no_slot", hit_dicts)
 
     if hits:
         exam_labels = {"Theoretical": "theory", "Practice": "practice"}
